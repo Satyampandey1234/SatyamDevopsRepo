@@ -1,0 +1,91 @@
+trigger: none
+
+parameters:
+- name: imageTag
+  type: string
+  default: ''
+
+resources:
+  pipelines:
+  - pipeline: ci
+    source: 'SatyamPersonal_CICD'
+    trigger:
+      branches:
+        include:
+        - main
+
+variables:
+  imageName: demo
+  acrLoginServer: myacrdemo10579.azurecr.io
+  k8sServiceConnection: 'myaksdemo10579-connection'
+
+stages:
+- stage: Deploy_Dev
+  displayName: Deploy -> dev
+  jobs:
+  - deployment: deployDev
+    environment: 'dev'
+    pool: { vmImage: 'ubuntu-latest' }
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: Kubernetes@1
+            displayName: 'Apply dev manifests'
+            inputs:
+              connectionType: 'Kubernetes Service Connection'
+              kubernetesServiceConnection: $(k8sServiceConnection)
+              namespace: 'dev'
+              command: 'apply'
+              useConfigurationFile: true
+              configuration: 'k8s/deployment-dev.yaml'
+          - script: |
+              kubectl -n dev set image deployment/demo demo=$(acrLoginServer)/$(imageName):${{ parameters.imageTag }}
+            displayName: 'Set image to tag'
+
+- stage: Deploy_QA
+  dependsOn: Deploy_Dev
+  displayName: Deploy -> qa
+  condition: succeeded()
+  jobs:
+  - deployment: deployQA
+    environment: 'qa'
+    pool: { vmImage: 'ubuntu-latest' }
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: Kubernetes@1
+            inputs:
+              connectionType: 'Kubernetes Service Connection'
+              kubernetesServiceConnection: $(k8sServiceConnection)
+              namespace: 'qa'
+              command: 'apply'
+              useConfigurationFile: true
+              configuration: 'k8s/deployment-qa.yaml'
+          - script: |
+              kubectl -n qa set image deployment/demo demo=$(acrLoginServer)/$(imageName):${{ parameters.imageTag }}
+            displayName: 'Set QA image'
+
+- stage: Deploy_Prod
+  dependsOn: Deploy_QA
+  condition: succeeded()
+  jobs:
+  - deployment: deployProd
+    environment: 'prod'
+    pool: { vmImage: 'ubuntu-latest' }
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: Kubernetes@1
+            inputs:
+              connectionType: 'Kubernetes Service Connection'
+              kubernetesServiceConnection: $(k8sServiceConnection)
+              namespace: 'prod'
+              command: 'apply'
+              useConfigurationFile: true
+              configuration: 'k8s/deployment-prod.yaml'
+          - script: |
+              kubectl -n prod set image deployment/demo demo=$(acrLoginServer)/$(imageName):${{ parameters.imageTag }}
+            displayName: 'Set Prod image'
